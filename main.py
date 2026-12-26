@@ -17,28 +17,10 @@ AZ = b"abcdefghijklmnopqrstuvwxyz"
 BLOCK = 16384  # bytes of input at a time: what is made of them fits the CPU's cache
 
 
-def decode_short(data):
-    """One step a byte: the quickest for a short line, which needs none of the tables."""
-    out = []
-    count = 0
-    for byte in reversed(data):
-        if byte > 57:
-            out.append(b"%c" % byte * count)
-            count = 0
-            unit = 1
-        elif byte > 47:
-            count += (byte - 48) * unit
-            unit *= 10
-        else:
-            out.append(b"\n")
-            unit = 1
-    return out[:0:-1] + out[:1]
-
-
 def decode(data):
     """The decoded line and its LF, as a list of bytes, for a line of pairs and its LF."""
-    if len(data) < 1500:
-        return decode_short(data)
+    # Short lines come this way too: a simpler loop for them would save 0.06 ms on such a
+    # line and cost 0.14 ms on every run, as the source is compiled anew each time.
     from_bytes = int.from_bytes
     all_bytes = bytes(range(256))
     nines = all_bytes[0:234:9]  # letter index * 9
@@ -97,7 +79,9 @@ def decode(data):
             codes |= from_bytes(lasts.translate(last_zero), "little")
         codes = codes.to_bytes(pairs, "little")
 
-        teens = classes.count(b"\x8b") * 8 > pairs
+        # Ten more slots a pair, or a run spliced in for each such count? With a quarter of
+        # the pairs at 10 to 12, splicing took 6% less time than the slots did.
+        teens = classes.count(b"\x8b") * 3 > pairs
         if teens:
             tens = classes.translate(None, all_bytes[:128] + all_bytes[148:212] + all_bytes[238:])
             rows = bytearray(20 * pairs)
